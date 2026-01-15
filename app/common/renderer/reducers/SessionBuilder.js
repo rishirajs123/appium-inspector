@@ -30,6 +30,8 @@ import {
   SET_CAPABILITY_PARAM,
   SET_CAPS_AND_SERVER,
   SET_DESIRED_CAPS_NAME,
+  SET_MANUAL_ATTACH_PLATFORM,
+  SET_MANUAL_SESSION_ID_ENTRY,
   SET_PROVIDERS,
   SET_RAW_DESIRED_CAPS,
   SET_SAVE_AS_TEXT,
@@ -57,6 +59,8 @@ const INITIAL_STATE = {
   visibleProviders,
   server,
   attachSessId: null,
+  isManualSessionIdEntry: false,
+  manualAttachPlatform: null,
 
   // Make sure there's always at least one cap
   caps: [
@@ -257,6 +261,21 @@ export default function builder(state = INITIAL_STATE, action) {
       return {
         ...state,
         attachSessId: action.attachSessId,
+      };
+
+    case SET_MANUAL_SESSION_ID_ENTRY:
+      return {
+        ...state,
+        isManualSessionIdEntry: action.isManualSessionIdEntry,
+        // Clear session ID and platform when toggling mode
+        attachSessId: null,
+        manualAttachPlatform: null,
+      };
+
+    case SET_MANUAL_ATTACH_PLATFORM:
+      return {
+        ...state,
+        manualAttachPlatform: action.manualAttachPlatform,
       };
 
     case GET_SESSIONS_REQUESTED:

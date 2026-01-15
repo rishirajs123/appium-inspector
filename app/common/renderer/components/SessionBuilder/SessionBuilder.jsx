@@ -225,7 +225,10 @@ const Session = (props) => {
           {isAttaching && (
             <Button
               type={BUTTON.PRIMARY}
-              disabled={!attachSessId}
+              disabled={
+                !attachSessId ||
+                (props.isManualSessionIdEntry && !props.manualAttachPlatform)
+              }
               onClick={() => loadNewSession(null, attachSessId)}
             >
               {t('attachToSession')}

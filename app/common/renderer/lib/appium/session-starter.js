@@ -22,13 +22,32 @@ import {DEFAULT_SERVER_PROPS} from '../../constants/webdriver.js';
 import WDSessionDriver from './session-driver.js';
 
 /**
+ * Build server options, handling optional port
+ * If port is not specified in serverOpts, use protocol default (80 for http, 443 for https)
+ */
+function buildServerOpts(serverOpts, extraOpts = {}) {
+  const hasPort = serverOpts.port !== undefined && serverOpts.port !== null;
+
+  // Start with defaults
+  const baseDefaults = {...DEFAULT_SERVER_PROPS};
+
+  // If no port specified, use protocol default
+  if (!hasPort) {
+    const protocol = serverOpts.protocol || baseDefaults.protocol || 'http';
+    baseDefaults.port = protocol === 'https' ? 443 : 80;
+  }
+
+  return {...baseDefaults, ...serverOpts, ...extraOpts};
+}
+
+/**
  * Class used to retrieve a webdriver session,
  * either by creating a new one, or finding an existing one,
  * with additional safeguards for session parameters
  */
 export default class WDSessionStarter {
   static async newSession(serverOpts, capabilities = {}) {
-    const safeServerOpts = {...DEFAULT_SERVER_PROPS, ...serverOpts, capabilities};
+    const safeServerOpts = buildServerOpts(serverOpts, {capabilities});
     const sessionClient = await webdriver.newSession(safeServerOpts);
     return new WDSessionDriver(sessionClient);
   }
@@ -38,7 +57,7 @@ export default class WDSessionStarter {
       throw new Error("Can't attach to a session without a session id");
     }
     const isW3C = true;
-    const safeServerOpts = {sessionId, isW3C, ...DEFAULT_SERVER_PROPS, ...serverOpts, capabilities};
+    const safeServerOpts = buildServerOpts(serverOpts, {sessionId, isW3C, capabilities});
     const sessionClient = webdriver.attachToSession(safeServerOpts);
     return new WDSessionDriver(sessionClient);
   }

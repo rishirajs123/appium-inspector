@@ -47,6 +47,8 @@ export const SET_SERVER_PARAM = 'SET_SERVER_PARAM';
 export const SET_SERVER = 'SET_SERVER';
 
 export const SET_ATTACH_SESS_ID = 'SET_ATTACH_SESS_ID';
+export const SET_MANUAL_SESSION_ID_ENTRY = 'SET_MANUAL_SESSION_ID_ENTRY';
+export const SET_MANUAL_ATTACH_PLATFORM = 'SET_MANUAL_ATTACH_PLATFORM';
 
 export const GET_SESSIONS_REQUESTED = 'GET_SESSIONS_REQUESTED';
 export const GET_SESSIONS_DONE = 'GET_SESSIONS_DONE';
@@ -248,13 +250,20 @@ export function newSession(originalCaps, attachSessId = null) {
     // if the server path is '' (or any other kind of falsy) set it to default
     path = path || DEFAULT_SERVER_PROPS.path;
     host = host || DEFAULT_SERVER_PROPS.hostname;
-    port = port || DEFAULT_SERVER_PROPS.port;
+    // Only use default port if port is not explicitly empty/undefined
+    // Allow users to omit port for URLs that don't need it (e.g., cloud providers)
+    const hasPort = port !== undefined && port !== null && port !== '';
+    if (!hasPort) {
+      port = null;
+    }
 
-    const serverUrl = `${protocol}://${host}:${port}${path === '/' ? '' : path}`;
+    // Build URL - only include port if specified
+    const portPart = hasPort ? `:${port}` : '';
+    const pathPart = path === '/' ? '' : path;
+    const serverUrl = `${protocol}://${host}${portPart}${pathPart}`;
 
     const serverOpts = {
       hostname: host,
-      port: parseInt(port, 10),
       protocol,
       path,
       headers,
@@ -262,6 +271,10 @@ export function newSession(originalCaps, attachSessId = null) {
       connectionRetryTimeout: CONN_TIMEOUT,
       logLevel: DEFAULT_SERVER_PROPS.logLevel,
     };
+    // Only set port if specified
+    if (hasPort) {
+      serverOpts.port = parseInt(port, 10);
+    }
     if (username && accessKey) {
       serverOpts.user = username;
       serverOpts.key = accessKey;
@@ -292,7 +305,15 @@ export function newSession(originalCaps, attachSessId = null) {
           (session) => session.id === attachSessId,
         );
         let attachedSessionCaps = {};
-        if (attachedSession) {
+        let platformName = null;
+
+        // Check if using manual session ID entry with explicit platform
+        if (session.isManualSessionIdEntry && session.manualAttachPlatform) {
+          // Use the manually specified platform - no need to fetch session details
+          platformName = session.manualAttachPlatform;
+          attachedSessionCaps = {platformName};
+          log.info(`Using manual platform selection: ${platformName}`);
+        } else if (attachedSession) {
           attachedSessionCaps = attachedSession.capabilities;
           if (session.serverType === SERVER_TYPES.LAMBDATEST) {
             // adjust for LambdaTest-specific format
@@ -303,6 +324,8 @@ export function newSession(originalCaps, attachSessId = null) {
               attachedSessionCaps = attachedSessionCaps.desired;
             }
           }
+          // Chrome MJSONWP mode returns "platform" instead of "platformName"
+          platformName = attachedSessionCaps.platformName || attachedSessionCaps.platform;
         } else {
           try {
             const detailsUrl = `${serverUrl}/session/${attachSessId}`;
@@ -312,16 +335,16 @@ export function newSession(originalCaps, attachSessId = null) {
               timeout: CONN_TIMEOUT,
             });
             attachedSessionCaps = res.data.value;
+            // Chrome MJSONWP mode returns "platform" instead of "platformName"
+            platformName = attachedSessionCaps.platformName || attachedSessionCaps.platform;
           } catch (err) {
             // rethrow the error as session not running, but first log the original error to console
             log.error(err);
             throw new Error(i18n.t('attachSessionNotRunning', {attachSessId}));
           }
         }
-        // Chrome MJSONWP mode returns "platform" instead of "platformName"
-        const platformName = attachedSessionCaps.platformName || attachedSessionCaps.platform;
-        serverOpts.isIOS = Boolean(platformName.match(/iOS/i));
-        serverOpts.isAndroid = Boolean(platformName.match(/Android/i));
+        serverOpts.isIOS = Boolean(platformName?.match(/iOS/i));
+        serverOpts.isAndroid = Boolean(platformName?.match(/Android/i));
         driver = WDSessionStarter.attachToSession(attachSessId, serverOpts, attachedSessionCaps);
       } else {
         driver = await WDSessionStarter.newSession(serverOpts, sessionCaps);
@@ -454,8 +477,12 @@ export function switchTabs(key) {
   return (dispatch, getState) => {
     dispatch({type: SWITCHED_TABS, key});
     // if switching to Attach to Session tab, also retrieve the running sessions
+    // but only if not using manual session ID entry mode
     if (key === SESSION_BUILDER_TABS.ATTACH_TO_SESSION) {
-      getRunningSessions()(dispatch, getState);
+      const {isManualSessionIdEntry} = getState().builder;
+      if (!isManualSessionIdEntry) {
+        getRunningSessions()(dispatch, getState);
+      }
     }
   };
 }
@@ -507,6 +534,24 @@ export function deleteSavedSession(uuid) {
 export function setAttachSessId(attachSessId) {
   return (dispatch) => {
     dispatch({type: SET_ATTACH_SESS_ID, attachSessId});
+  };
+}
+
+/**
+ * Toggle manual session ID entry mode
+ */
+export function setManualSessionIdEntry(isManualSessionIdEntry) {
+  return (dispatch) => {
+    dispatch({type: SET_MANUAL_SESSION_ID_ENTRY, isManualSessionIdEntry});
+  };
+}
+
+/**
+ * Set the platform for manual session attachment (Android/iOS)
+ */
+export function setManualAttachPlatform(manualAttachPlatform) {
+  return (dispatch) => {
+    dispatch({type: SET_MANUAL_ATTACH_PLATFORM, manualAttachPlatform});
   };
 }
 
@@ -711,12 +756,15 @@ export function getRunningSessions() {
     // in case the user hasn't adjusted those fields
     if (serverType === SERVER_TYPES.REMOTE) {
       host = host || DEFAULT_SERVER_PROPS.hostname;
-      port = port || DEFAULT_SERVER_PROPS.port;
       path = path || DEFAULT_SERVER_PROPS.path;
+      // Don't default port - allow it to be optional
     }
 
-    // no need to get sessions if we don't have complete server info
-    if (!host || !port || !path) {
+    // Check if port is specified
+    const hasPort = port !== undefined && port !== null && port !== '';
+
+    // no need to get sessions if we don't have complete server info (port is optional)
+    if (!host || !path) {
       showError(new Error(i18n.t('missingServerInfo')));
       return;
     }
@@ -729,7 +777,8 @@ export function getRunningSessions() {
 
     const protocol = https ? 'https' : 'http';
     const adjPath = path.endsWith('/') ? path : `${path}/`;
-    const baseUrl = `${protocol}://${host}:${port}${adjPath}`;
+    const portPart = hasPort ? `:${port}` : '';
+    const baseUrl = `${protocol}://${host}${portPart}${adjPath}`;
     const sessions = await fetchAllSessions(baseUrl, headers);
     dispatch({type: GET_SESSIONS_DONE, sessions});
 
